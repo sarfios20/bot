@@ -1,0 +1,25 @@
+{
+  "name": "bioimpedance-telegram-bot",
+  "version": "1.0.0",
+  "description": "Bot de Telegram para registro de mediciones de bioimpedancia",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsc -w"
+  },
+  "keywords": ["telegram", "bot", "bioimpedance", "health"],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "csv-stringify": "^6.6.0",
+    "dotenv": "^17.2.3",
+    "grammy": "^1.39.3",
+    "pg": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.1.0",
+    "@types/pg": "^8.16.0",
+    "typescript": "^5.9.3"
+  }
+}
