@@ -1,24 +1,29 @@
 import { Context } from 'grammy';
+import { FieldDef } from '../config';
 import {
-  parseMessage,
-  validateMeasurement,
-  formatMeasurement,
-  looksLikeMeasurement,
-  extractNumbers,
-  getFormatHelp,
-  ParsedMeasurement,
-} from '../utils/parse';
-import {
+  deletePendingConfirmation,
+  getPendingConfirmation,
+  getUserFields,
+  PendingConfirmation,
   saveMeasurement,
   savePendingConfirmation,
-  getPendingConfirmation,
-  deletePendingConfirmation,
-  Measurement,
 } from '../db';
+import {
+  extractNumbers,
+  formatValues,
+  getFormatHelp,
+  looksLikeMeasurement,
+  parseValues,
+  validateValues,
+  valuesMatch,
+} from '../utils/parse';
+import { handleWizardText, hasWizard } from './fields';
 
 /**
- * Handle incoming text messages.
- * Tries to parse measurement data and save it.
+ * Handle incoming text messages, by priority:
+ * 1. Active /fields wizard
+ * 2. Pending out-of-range confirmation
+ * 3. New measurement data
  */
 export async function handleMessage(ctx: Context): Promise<void> {
   const text = ctx.message?.text;
@@ -28,143 +33,102 @@ export async function handleMessage(ctx: Context): Promise<void> {
     return;
   }
 
-  // Check if this might be a confirmation of pending data
-  const pending = await getPendingConfirmation(userId);
-  
-  if (pending) {
-    await handleConfirmation(ctx, text, pending);
+  if (hasWizard(userId)) {
+    await handleWizardText(ctx);
     return;
   }
 
-  // Check if message looks like measurement data
-  if (!looksLikeMeasurement(text)) {
+  const fields = await getUserFields(userId);
+
+  const pending = await getPendingConfirmation(userId);
+  if (pending) {
+    await handleConfirmation(ctx, text, pending, fields);
+    return;
+  }
+
+  if (!looksLikeMeasurement(text, fields.length)) {
     return; // Ignore messages that don't look like measurements
   }
 
-  // Try to parse the message
-  const parsed = parseMessage(text);
+  const values = parseValues(text, fields);
 
-  if (!parsed) {
+  if (!values) {
     const numbers = extractNumbers(text);
     await ctx.reply(
-      `❌ No pude extraer 7 valores de tu mensaje.\n\nEncontré ${numbers.length} número(s).\n\n${getFormatHelp()}`,
+      `❌ I couldn't extract ${fields.length} values from your message.\n\nI found ${numbers.length} number(s).\n\n${getFormatHelp(fields)}`,
       { parse_mode: 'Markdown' }
     );
     return;
   }
 
-  // Validate the measurement
-  const validation = validateMeasurement(parsed);
+  const warnings = validateValues(values, fields);
 
-  if (!validation.valid) {
-    // Save pending confirmation and ask user to confirm
-    await savePendingConfirmation({
-      user_id: userId,
-      weight_kg: parsed.weight,
-      bf_pct: parsed.bf,
-      water_pct: parsed.water,
-      muscle_pct: parsed.muscle,
-      bone_kg: parsed.bone,
-      bmi: parsed.bmi,
-      bmr_kcal: parsed.bmr,
-      warnings: validation.warnings,
-    });
-
-    const warningsText = validation.warnings.join('\n');
-    await ctx.reply(
-      `⚠️ *Algunos valores parecen fuera de rango:*\n\n${warningsText}\n\n${formatMeasurement(parsed)}\n\n*Para confirmar y guardar, envía los mismos valores otra vez.*\n*Para cancelar, envía /cancel*`,
-      { parse_mode: 'Markdown' }
-    );
+  if (warnings.length > 0) {
+    await askForConfirmation(ctx, userId, values, warnings, fields);
     return;
   }
 
-  // Save the measurement
-  await saveAndConfirm(ctx, userId, parsed);
+  await saveAndConfirm(ctx, userId, values, fields);
 }
 
 /**
- * Handle confirmation of pending measurement.
+ * Handle the reply to a pending out-of-range confirmation.
  */
 async function handleConfirmation(
   ctx: Context,
   text: string,
-  pending: {
-    user_id: number;
-    weight_kg: number;
-    bf_pct: number;
-    water_pct: number;
-    muscle_pct: number;
-    bone_kg: number;
-    bmi: number;
-    bmr_kcal: number;
-    warnings: string[];
-  }
+  pending: PendingConfirmation,
+  fields: FieldDef[]
 ): Promise<void> {
   const userId = ctx.from!.id;
 
-  // Check for cancel command
-  if (text.toLowerCase().trim() === '/cancel') {
-    await deletePendingConfirmation(userId);
-    await ctx.reply('❌ Medición cancelada.');
-    return;
-  }
+  const values = parseValues(text, fields);
 
-  // Try to parse the new message
-  const parsed = parseMessage(text);
-
-  if (!parsed) {
+  if (!values) {
     await ctx.reply(
-      '❌ No pude entender tu respuesta.\n\n*Para confirmar:* Envía los mismos 7 valores.\n*Para cancelar:* Envía /cancel',
+      "❌ I couldn't understand your reply.\n\n*To confirm:* send the same values again.\n*To cancel:* send /cancel",
       { parse_mode: 'Markdown' }
     );
     return;
   }
 
-  // Check if values match (allowing small floating point differences)
-  const matches =
-    Math.abs(parsed.weight - pending.weight_kg) < 0.01 &&
-    Math.abs(parsed.bf - pending.bf_pct) < 0.01 &&
-    Math.abs(parsed.water - pending.water_pct) < 0.01 &&
-    Math.abs(parsed.muscle - pending.muscle_pct) < 0.01 &&
-    Math.abs(parsed.bone - pending.bone_kg) < 0.01 &&
-    Math.abs(parsed.bmi - pending.bmi) < 0.01 &&
-    Math.abs(parsed.bmr - pending.bmr_kcal) < 0.01;
+  await deletePendingConfirmation(userId);
 
-  if (matches) {
-    // Values match - save the measurement
-    await deletePendingConfirmation(userId);
-    await saveAndConfirm(ctx, userId, parsed);
-  } else {
-    // Values don't match - treat as new measurement
-    await deletePendingConfirmation(userId);
-    
-    // Validate the new measurement
-    const validation = validateMeasurement(parsed);
-
-    if (!validation.valid) {
-      // Save new pending confirmation
-      await savePendingConfirmation({
-        user_id: userId,
-        weight_kg: parsed.weight,
-        bf_pct: parsed.bf,
-        water_pct: parsed.water,
-        muscle_pct: parsed.muscle,
-        bone_kg: parsed.bone,
-        bmi: parsed.bmi,
-        bmr_kcal: parsed.bmr,
-        warnings: validation.warnings,
-      });
-
-      const warningsText = validation.warnings.join('\n');
-      await ctx.reply(
-        `⚠️ *Nuevos valores detectados. Algunos parecen fuera de rango:*\n\n${warningsText}\n\n${formatMeasurement(parsed)}\n\n*Para confirmar y guardar, envía los mismos valores otra vez.*\n*Para cancelar, envía /cancel*`,
-        { parse_mode: 'Markdown' }
-      );
-    } else {
-      // New values are valid - save them
-      await saveAndConfirm(ctx, userId, parsed);
-    }
+  if (valuesMatch(values, pending.data, fields)) {
+    // Same values sent twice: user confirmed
+    await saveAndConfirm(ctx, userId, values, fields);
+    return;
   }
+
+  // Different values: treat as a new measurement
+  const warnings = validateValues(values, fields);
+  if (warnings.length > 0) {
+    await askForConfirmation(ctx, userId, values, warnings, fields, true);
+  } else {
+    await saveAndConfirm(ctx, userId, values, fields);
+  }
+}
+
+/**
+ * Store a pending confirmation and warn the user.
+ */
+async function askForConfirmation(
+  ctx: Context,
+  userId: number,
+  values: Record<string, number>,
+  warnings: string[],
+  fields: FieldDef[],
+  isNew: boolean = false
+): Promise<void> {
+  await savePendingConfirmation({ user_id: userId, data: values, warnings });
+
+  const intro = isNew
+    ? '⚠️ *New values detected. Some look out of range:*'
+    : '⚠️ *Some values look out of range:*';
+  await ctx.reply(
+    `${intro}\n\n${warnings.join('\n')}\n\n${formatValues(values, fields)}\n\n*To confirm and save, send the same values again.*\n*To cancel, send /cancel*`,
+    { parse_mode: 'Markdown' }
+  );
 }
 
 /**
@@ -173,23 +137,13 @@ async function handleConfirmation(
 async function saveAndConfirm(
   ctx: Context,
   userId: number,
-  parsed: ParsedMeasurement
+  values: Record<string, number>,
+  fields: FieldDef[]
 ): Promise<void> {
-  const measurement: Measurement = {
-    user_id: userId,
-    weight_kg: parsed.weight,
-    bf_pct: parsed.bf,
-    water_pct: parsed.water,
-    muscle_pct: parsed.muscle,
-    bone_kg: parsed.bone,
-    bmi: parsed.bmi,
-    bmr_kcal: parsed.bmr,
-  };
-
-  const saved = await saveMeasurement(measurement);
+  const saved = await saveMeasurement(userId, values);
 
   await ctx.reply(
-    `✅ *¡Medición guardada!*\n\n${formatMeasurement(parsed)}\n\n📅 ${new Date(saved.ts!).toLocaleString('es-ES')}`,
+    `✅ *Measurement saved!*\n\n${formatValues(values, fields)}\n\n📅 ${new Date(saved.ts!).toLocaleString('en-GB')}`,
     { parse_mode: 'Markdown' }
   );
 }

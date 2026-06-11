@@ -1,52 +1,47 @@
 import { stringify } from 'csv-stringify/sync';
-import { Measurement } from '../db';
+import { FieldDef } from '../config';
+import { MeasurementRow } from '../db';
 
 /**
- * CSV column headers
+ * Convert measurements to a CSV string.
+ * Columns: timestamp, then the user's current fields in order, then any
+ * historical keys present in the data but no longer configured.
  */
-const CSV_HEADERS = [
-  'timestamp',
-  'weight_kg',
-  'bf_pct',
-  'water_pct',
-  'muscle_pct',
-  'bone_kg',
-  'bmi',
-  'bmr_kcal',
-];
+export function measurementsToCSV(measurements: MeasurementRow[], fields: FieldDef[]): string {
+  const fieldKeys = fields.map((f) => f.key);
 
-/**
- * Convert measurements array to CSV string.
- */
-export function measurementsToCSV(measurements: Measurement[]): string {
-  const records = measurements.map((m) => ({
-    timestamp: m.ts ? new Date(m.ts).toISOString() : '',
-    weight_kg: m.weight_kg,
-    bf_pct: m.bf_pct,
-    water_pct: m.water_pct,
-    muscle_pct: m.muscle_pct,
-    bone_kg: m.bone_kg,
-    bmi: m.bmi,
-    bmr_kcal: m.bmr_kcal,
-  }));
+  const extraKeys = new Set<string>();
+  for (const m of measurements) {
+    for (const key of Object.keys(m.data)) {
+      if (!fieldKeys.includes(key)) extraKeys.add(key);
+    }
+  }
+
+  const columns = ['timestamp', ...fieldKeys, ...[...extraKeys].sort()];
+
+  const records = measurements.map((m) => {
+    const record: Record<string, string | number> = {
+      timestamp: m.ts ? new Date(m.ts).toISOString() : '',
+    };
+    for (const key of columns.slice(1)) {
+      record[key] = m.data[key] ?? '';
+    }
+    return record;
+  });
 
   return stringify(records, {
     header: true,
-    columns: CSV_HEADERS,
+    columns,
   });
 }
 
 /**
  * Generate a filename for the CSV export.
  */
-export function generateCSVFilename(
-  userId: number,
-  since?: Date,
-  until?: Date
-): string {
+export function generateCSVFilename(since?: Date, until?: Date): string {
   const now = new Date();
   const dateStr = now.toISOString().split('T')[0];
-  
+
   let suffix = '';
   if (since && until) {
     const sinceStr = since.toISOString().split('T')[0];
@@ -56,6 +51,6 @@ export function generateCSVFilename(
     const sinceStr = since.toISOString().split('T')[0];
     suffix = `_from_${sinceStr}`;
   }
-  
+
   return `measurements_${dateStr}${suffix}.csv`;
 }

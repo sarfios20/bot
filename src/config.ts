@@ -10,15 +10,6 @@ function getEnvVar(name: string, required: boolean = true): string {
   return value || '';
 }
 
-function getEnvVarAsArray(name: string): number[] {
-  const value = process.env[name];
-  if (!value) return [];
-  return value
-    .split(',')
-    .map((id) => parseInt(id.trim(), 10))
-    .filter((id) => !isNaN(id));
-}
-
 export const config = {
   // Telegram Bot Token
   telegramToken: getEnvVar('TELEGRAM_TOKEN'),
@@ -26,43 +17,35 @@ export const config = {
   // PostgreSQL connection string
   databaseUrl: getEnvVar('DATABASE_URL'),
 
-  // Admin user IDs (optional) - can export other users' data
-  adminUserIds: getEnvVarAsArray('ADMIN_USER_IDS'),
-
   // Default export period in days
   defaultExportDays: 90,
 };
 
-// Validation ranges for measurements
-export const VALIDATION_RANGES = {
-  weight: { min: 30, max: 250, unit: 'kg' },
-  bf: { min: 3, max: 60, unit: '%' },
-  water: { min: 30, max: 80, unit: '%' },
-  muscle: { min: 10, max: 80, unit: '%' },
-  bone: { min: 0.5, max: 6, unit: 'kg' },
-  bmi: { min: 10, max: 60, unit: '' },
-  bmr: { min: 800, max: 5000, unit: 'kcal' },
-};
+// A user-configurable measurement field.
+// `key` is a stable internal identifier: renaming a field keeps its key,
+// so historical data stays attached to it.
+export interface FieldDef {
+  key: string;
+  label: string;
+  unit: string | null;
+  min_value: number | null;
+  max_value: number | null;
+  position: number;
+}
 
-// Measurement field names in order
-export const MEASUREMENT_FIELDS = [
-  'weight',
-  'bf',
-  'water',
-  'muscle',
-  'bone',
-  'bmi',
-  'bmr',
-] as const;
+// Fields used for any user who hasn't customized their own.
+// A user's private copy is created on first edit.
+export const DEFAULT_FIELDS: FieldDef[] = [
+  { position: 1, key: 'weight', label: 'Weight', unit: 'kg', min_value: 30, max_value: 250 },
+  { position: 2, key: 'body_fat', label: 'Body fat', unit: '%', min_value: 3, max_value: 60 },
+  { position: 3, key: 'water', label: 'Body water', unit: '%', min_value: 30, max_value: 80 },
+  { position: 4, key: 'muscle', label: 'Muscle mass', unit: '%', min_value: 10, max_value: 80 },
+  { position: 5, key: 'bone', label: 'Bone mass', unit: 'kg', min_value: 0.5, max_value: 6 },
+  { position: 6, key: 'bmi', label: 'BMI', unit: null, min_value: 10, max_value: 60 },
+  { position: 7, key: 'bmr', label: 'BMR', unit: 'kcal', min_value: 800, max_value: 5000 },
+];
 
-export const MEASUREMENT_LABELS: Record<string, string> = {
-  weight: 'Peso (kg)',
-  bf: 'Grasa corporal (%)',
-  water: 'Agua corporal (%)',
-  muscle: 'Masa muscular (%)',
-  bone: 'Masa ósea (kg)',
-  bmi: 'IMC',
-  bmr: 'Metabolismo basal (kcal)',
-};
-
-export type MeasurementField = (typeof MEASUREMENT_FIELDS)[number];
+// Limits for user-provided field attributes
+export const MAX_LABEL_LENGTH = 30;
+export const MAX_UNIT_LENGTH = 10;
+export const MAX_FIELDS = 20;

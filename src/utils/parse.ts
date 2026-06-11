@@ -1,153 +1,127 @@
-import {
-  VALIDATION_RANGES,
-  MEASUREMENT_FIELDS,
-  MEASUREMENT_LABELS,
-  MeasurementField,
-} from '../config';
-
-export interface ParsedMeasurement {
-  weight: number;
-  bf: number;
-  water: number;
-  muscle: number;
-  bone: number;
-  bmi: number;
-  bmr: number;
-}
-
-export interface ValidationResult {
-  valid: boolean;
-  warnings: string[];
-  measurement: ParsedMeasurement | null;
-}
+import { FieldDef } from '../config';
 
 /**
  * Extract numbers from a text message.
  * Handles both . and , as decimal separators.
- * Returns an array of parsed numbers.
  */
 export function extractNumbers(text: string): number[] {
-  // Normalize: replace commas used as decimal separator with dots
-  // But be careful not to replace commas used as separators
-  
-  // Strategy: split by whitespace and/or commas that are separators
-  // A comma is a decimal separator if it's between digits: 82,5
-  // A comma is a field separator if followed by space or another number
-  
-  // First, normalize decimal commas (digit,digit pattern)
+  // Normalize decimal commas (digit,digit pattern) to dots
   const normalized = text.replace(/(\d),(\d)/g, '$1.$2');
-  
-  // Now extract all numbers (including decimals)
+
   const matches = normalized.match(/-?\d+\.?\d*/g);
-  
+
   if (!matches) return [];
-  
+
   return matches.map((m) => parseFloat(m)).filter((n) => !isNaN(n));
 }
 
 /**
- * Parse a message and extract exactly 7 measurement values.
- * Returns null if not exactly 7 numbers are found.
+ * Parse a message into a values object keyed by field key.
+ * Returns null if there are fewer numbers than fields.
  */
-export function parseMessage(text: string): ParsedMeasurement | null {
+export function parseValues(text: string, fields: FieldDef[]): Record<string, number> | null {
   const numbers = extractNumbers(text);
-  
-  if (numbers.length < 7) {
+
+  if (numbers.length < fields.length) {
     return null;
   }
-  
-  // Take the first 7 numbers
-  const [weight, bf, water, muscle, bone, bmi, bmr] = numbers.slice(0, 7);
-  
-  return {
-    weight,
-    bf,
-    water,
-    muscle,
-    bone,
-    bmi,
-    bmr,
-  };
+
+  const values: Record<string, number> = {};
+  fields.forEach((f, i) => {
+    values[f.key] = numbers[i];
+  });
+  return values;
 }
 
 /**
- * Validate a measurement against defined ranges.
- * Returns validation result with warnings for out-of-range values.
+ * Validate values against each field's optional min/max.
+ * Returns a list of warnings (empty = all good).
  */
-export function validateMeasurement(m: ParsedMeasurement): ValidationResult {
+export function validateValues(values: Record<string, number>, fields: FieldDef[]): string[] {
   const warnings: string[] = [];
-  
-  const checks: Array<{ field: MeasurementField; value: number }> = [
-    { field: 'weight', value: m.weight },
-    { field: 'bf', value: m.bf },
-    { field: 'water', value: m.water },
-    { field: 'muscle', value: m.muscle },
-    { field: 'bone', value: m.bone },
-    { field: 'bmi', value: m.bmi },
-    { field: 'bmr', value: m.bmr },
-  ];
-  
-  for (const { field, value } of checks) {
-    const range = VALIDATION_RANGES[field];
-    if (value < range.min || value > range.max) {
-      const label = MEASUREMENT_LABELS[field];
+
+  for (const f of fields) {
+    const value = values[f.key];
+    if (value === undefined) continue;
+
+    const belowMin = f.min_value !== null && value < f.min_value;
+    const aboveMax = f.max_value !== null && value > f.max_value;
+    if (belowMin || aboveMax) {
+      const unit = f.unit ? ` ${f.unit}` : '';
       warnings.push(
-        `⚠️ ${label}: ${value}${range.unit ? ' ' + range.unit : ''} está fuera del rango normal (${range.min}-${range.max}${range.unit ? ' ' + range.unit : ''})`
+        `⚠️ ${f.label}: ${value}${unit} is outside the expected range (${f.min_value ?? '?'}-${f.max_value ?? '?'}${unit})`
       );
     }
   }
-  
-  return {
-    valid: warnings.length === 0,
-    warnings,
-    measurement: m,
-  };
+
+  return warnings;
 }
 
 /**
- * Format a measurement for display in a message.
+ * Compare two value sets field by field (small float tolerance).
  */
-export function formatMeasurement(m: ParsedMeasurement): string {
-  return `📊 *Medición registrada:*
+export function valuesMatch(
+  a: Record<string, number>,
+  b: Record<string, number>,
+  fields: FieldDef[]
+): boolean {
+  return fields.every((f) => {
+    const va = a[f.key];
+    const vb = b[f.key];
+    if (va === undefined || vb === undefined) return false;
+    return Math.abs(va - vb) < 0.01;
+  });
+}
 
-• Peso: ${m.weight} kg
-• Grasa corporal: ${m.bf}%
-• Agua corporal: ${m.water}%
-• Masa muscular: ${m.muscle}%
-• Masa ósea: ${m.bone} kg
-• IMC: ${m.bmi}
-• Metabolismo basal: ${m.bmr} kcal`;
+/**
+ * Format a values object for display in a message.
+ */
+export function formatValues(values: Record<string, number>, fields: FieldDef[]): string {
+  const lines = fields
+    .filter((f) => values[f.key] !== undefined)
+    .map((f) => `• ${f.label}: ${values[f.key]}${f.unit ? ' ' + f.unit : ''}`);
+  return `📊 *Measurement:*\n\n${lines.join('\n')}`;
 }
 
 /**
  * Check if a message looks like it could be measurement data.
- * Used to determine if we should try to parse it.
  */
-export function looksLikeMeasurement(text: string): boolean {
+export function looksLikeMeasurement(text: string, fieldCount: number): boolean {
   const numbers = extractNumbers(text);
-  // At least 5 numbers suggests it might be measurement data
-  return numbers.length >= 5;
+  // Close enough to the expected count to be worth parsing
+  return numbers.length >= Math.max(1, fieldCount - 2);
 }
 
 /**
- * Get the expected format help message.
+ * Build the expected-format help message from the user's fields.
  */
-export function getFormatHelp(): string {
-  return `📋 *Formato esperado:*
+export function getFormatHelp(fields: FieldDef[]): string {
+  const order = fields
+    .map((f, i) => {
+      const unit = f.unit ? ` (${f.unit})` : '';
+      return `${i + 1}. ${f.label}${unit}`;
+    })
+    .join('\n');
 
-Envía los 7 valores en una línea, separados por espacios o comas:
+  const example = fields
+    .map((f) => {
+      if (f.min_value !== null && f.max_value !== null) {
+        const mid = (f.min_value + f.max_value) / 2;
+        return mid >= 100 ? String(Math.round(mid)) : String(Math.round(mid * 10) / 10);
+      }
+      return '1.0';
+    })
+    .join(' ');
 
-\`peso grasa agua músculo hueso IMC metabolismo\`
+  return `📋 *Expected format:*
 
-*Ejemplo:*
-\`82.5 24.4 55.7 50.2 4.0 25.0 1600\`
+Send your ${fields.length} value(s) in one line, separated by spaces or commas:
 
-*Valores:*
-1. Peso (kg)
-2. Grasa corporal (%)
-3. Agua corporal (%)
-4. Masa muscular (%)
-5. Masa ósea (kg)
-6. IMC
-7. Metabolismo basal (kcal)`;
+*Example:*
+\`${example}\`
+
+*Values:*
+${order}
+
+Use /fields to change what you track.`;
 }

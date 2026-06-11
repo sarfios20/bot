@@ -1,37 +1,45 @@
-import { Bot } from 'grammy';
+import { Bot, Context } from 'grammy';
 import { config } from './config';
-import { initDatabase, closeDatabase, deletePendingConfirmation } from './db';
+import { closeDatabase, deletePendingConfirmation, getUserFields, initDatabase } from './db';
+import { getExportHelp, handleExport, handleHistory } from './handlers/export';
+import { clearWizard, handleFieldsCallback, handleFieldsCommand } from './handlers/fields';
 import { handleMessage } from './handlers/message';
-import { handleExport, handleHistory, getExportHelp } from './handlers/export';
 import { getFormatHelp } from './utils/parse';
 
 // Create bot instance
 const bot = new Bot(config.telegramToken);
 
-// Help message
-const HELP_MESSAGE = `🏋️ *Bot de Bioimpedancia*
+// Help message (built per user, since fields are configurable)
+async function buildHelp(userId: number): Promise<string> {
+  const fields = await getUserFields(userId);
+  return `🏋️ *Measurement Tracker Bot*
 
-Registra tus mediciones de báscula de forma sencilla.
+Record your scale (or any other) measurements with a single message.
 
-${getFormatHelp()}
+${getFormatHelp(fields)}
 
-*Comandos disponibles:*
-• /start - Muestra este mensaje
-• /help - Muestra ayuda
-• /history - Últimas 5 mediciones
-• /export - Exporta datos a CSV
-• /cancel - Cancela operación pendiente
+*Available commands:*
+• /start - Show this message
+• /help - Show help
+• /fields - Configure your fields
+• /history - Last 5 measurements
+• /export - Export data as CSV
+• /cancel - Cancel pending operation
 
 ${getExportHelp()}`;
+}
+
+async function sendHelp(ctx: Context): Promise<void> {
+  if (!ctx.from) return;
+  await ctx.reply(await buildHelp(ctx.from.id), { parse_mode: 'Markdown' });
+}
 
 // Command handlers
-bot.command('start', async (ctx) => {
-  await ctx.reply(HELP_MESSAGE, { parse_mode: 'Markdown' });
-});
+bot.command('start', sendHelp);
 
-bot.command('help', async (ctx) => {
-  await ctx.reply(HELP_MESSAGE, { parse_mode: 'Markdown' });
-});
+bot.command('help', sendHelp);
+
+bot.command('fields', handleFieldsCommand);
 
 bot.command('export', handleExport);
 
@@ -40,12 +48,16 @@ bot.command('history', handleHistory);
 bot.command('cancel', async (ctx) => {
   const userId = ctx.from?.id;
   if (userId) {
+    clearWizard(userId);
     await deletePendingConfirmation(userId);
-    await ctx.reply('✅ Operación cancelada.');
+    await ctx.reply('✅ Operation cancelled.');
   }
 });
 
-// Message handler (for measurement data)
+// Field wizard buttons
+bot.on('callback_query:data', handleFieldsCallback);
+
+// Message handler (measurement data and wizard replies)
 bot.on('message:text', handleMessage);
 
 // Error handler
@@ -71,6 +83,15 @@ async function main(): Promise<void> {
     await initDatabase();
 
     console.log('Starting bot...');
+    await bot.api.setMyCommands([
+      { command: 'start', description: 'Show instructions' },
+      { command: 'help', description: 'Show help' },
+      { command: 'fields', description: 'Configure your fields' },
+      { command: 'history', description: 'Last 5 measurements' },
+      { command: 'export', description: 'Export data as CSV' },
+      { command: 'cancel', description: 'Cancel pending operation' },
+    ]);
+
     await bot.start({
       onStart: (botInfo) => {
         console.log(`✅ Bot @${botInfo.username} is running!`);

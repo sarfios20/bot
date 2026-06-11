@@ -1,137 +1,60 @@
-# Bot de Telegram para Bioimpedancia
+# Measurement Tracker Telegram Bot
 
-Bot de Telegram para registrar mediciones de báscula de bioimpedancia. Permite introducir los 7 valores en un único mensaje y exportarlos a CSV.
+Telegram bot to track measurements over time: send all your values in a single message and export them to CSV. It ships with bioimpedance scale fields (weight, body fat, water, muscle, bone, BMI, BMR) but every user can configure their own fields with `/fields`.
 
-## 🚀 Inicio Rápido
+Multi-user by design: anyone can use the bot and each Telegram user only sees their own data and field configuration.
 
-### 1. Clonar y configurar
+## Features
+
+- **One-message logging**: send `82.5 24.4 55.7 50.2 4.0 25.0 1600` and it's saved
+- **Configurable fields per user**: add, rename, reorder or remove fields with an inline-button wizard (`/fields`); no commands to memorize
+- **Optional validation**: each field can have a min/max range; out-of-range values must be sent twice to confirm
+- **CSV export**: `/export`, `/export all`, `/export 30d`, `/export since 2026-01-01`
+- **History**: `/history` shows your last 5 entries
+
+Renaming a field keeps its history. Removing a field keeps past data, which still shows up in exports as an extra column.
+
+## Commands
+
+| Command | Description |
+|---------|-------------|
+| `/start`, `/help` | Instructions and your current expected format |
+| `/fields` | Configure your fields (add / edit / remove / reset) |
+| `/history` | Last 5 measurements |
+| `/export [options]` | Export your data as CSV |
+| `/cancel` | Cancel a pending confirmation or wizard |
+| *message with numbers* | Save a measurement |
+
+## Quick Start
 
 ```bash
-git clone <tu-repo>
-cd bot
 npm install
-```
-
-### 2. Configurar variables de entorno
-
-Copia el archivo de ejemplo y edítalo:
-
-```bash
-cp .env.example .env
-```
-
-Edita `.env` con tus credenciales:
-
-```env
-TELEGRAM_TOKEN=tu_token_de_botfather
-DATABASE_URL=postgresql://user:password@host:5432/database
-ADMIN_USER_IDS=123456789  # Opcional
-```
-
-### 3. Crear la base de datos
-
-Ejecuta el script SQL en tu PostgreSQL:
-
-```bash
-psql $DATABASE_URL -f schema.sql
-```
-
-### 4. Compilar y ejecutar
-
-```bash
+cp .env.example .env   # set TELEGRAM_TOKEN and DATABASE_URL
 npm run build
 npm start
 ```
 
-Para desarrollo con hot-reload:
+Tables are created automatically on startup (see `schema.sql` for reference). If a legacy fixed-column `measurements` table exists, its data is migrated to the new JSONB format on first boot; the old table is left untouched as a backup.
+
+For development with hot-reload:
 
 ```bash
 npm run dev
-# En otra terminal:
-npm start
+# in another terminal: node dist/index.js
 ```
 
-## 📱 Uso del Bot
+## Deploying on Railway
 
-### Registrar una medición
+1. Create a Railway project and import the GitHub repo
+2. Add a PostgreSQL service
+3. Set the environment variables on the bot service:
+   - `TELEGRAM_TOKEN` (from BotFather)
+   - `DATABASE_URL` (from the PostgreSQL service)
+4. Start command: `npm install && npm run build && npm start`
 
-Envía los 7 valores en una línea:
+## Stack
 
-```
-82.5 24.4 55.7 50.2 4.0 25.0 1600
-```
-
-El orden es:
-1. **Peso** (kg)
-2. **Grasa corporal** (%)
-3. **Agua corporal** (%)
-4. **Masa muscular** (%)
-5. **Masa ósea** (kg)
-6. **IMC**
-7. **Metabolismo basal** (kcal)
-
-### Comandos disponibles
-
-| Comando | Descripción |
-|---------|-------------|
-| `/start` | Muestra instrucciones |
-| `/help` | Muestra ayuda |
-| `/history` | Últimas 5 mediciones |
-| `/export` | Exporta últimos 90 días |
-| `/export all` | Exporta todo |
-| `/export 30d` | Exporta últimos 30 días |
-| `/export since 2024-01-01` | Exporta desde fecha |
-| `/cancel` | Cancela confirmación pendiente |
-
-## 🚀 Despliegue en Railway
-
-1. Crear proyecto en [Railway](https://railway.app)
-2. Importar repositorio desde GitHub
-3. Añadir servicio PostgreSQL
-4. Configurar variables de entorno:
-   - `TELEGRAM_TOKEN`
-   - `DATABASE_URL` (se autocompleta con el servicio PostgreSQL)
-5. Desplegar
-
-El bot se mantendrá activo automáticamente.
-
-## 📁 Estructura del Proyecto
-
-```
-bot/
-├── src/
-│   ├── index.ts          # Punto de entrada
-│   ├── config.ts         # Configuración
-│   ├── db.ts             # Base de datos
-│   ├── handlers/
-│   │   ├── message.ts    # Procesa mediciones
-│   │   └── export.ts     # Comando /export
-│   └── utils/
-│       ├── parse.ts      # Parseo y validación
-│       └── csv.ts        # Generación CSV
-├── schema.sql            # Estructura BD
-├── package.json
-├── tsconfig.json
-├── .env.example
-└── README.md
-```
-
-## ✅ Validación de Rangos
-
-El bot valida que los valores estén dentro de rangos razonables:
-
-| Métrica | Rango |
-|---------|-------|
-| Peso | 30-250 kg |
-| Grasa | 3-60% |
-| Agua | 30-80% |
-| Músculo | 10-80% |
-| Hueso | 0.5-6 kg |
-| IMC | 10-60 |
-| Metabolismo | 800-5000 kcal |
-
-Si un valor está fuera de rango, el bot pedirá confirmación antes de guardarlo.
-
-## 📝 Licencia
-
-ISC
+- Node.js + TypeScript
+- [grammY](https://grammy.dev/) (bot framework, also provides the inline-keyboard wizard; no extra dependencies)
+- PostgreSQL (`pg`), measurements stored as JSONB
+- `csv-stringify` for exports

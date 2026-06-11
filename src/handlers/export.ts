@@ -1,8 +1,7 @@
-import { Context } from 'grammy';
-import { InputFile } from 'grammy';
-import { getMeasurements, getRecentMeasurements } from '../db';
-import { measurementsToCSV, generateCSVFilename } from '../utils/csv';
+import { Context, InputFile } from 'grammy';
 import { config } from '../config';
+import { getMeasurements, getRecentMeasurements, getUserFields } from '../db';
+import { generateCSVFilename, measurementsToCSV } from '../utils/csv';
 
 /**
  * Parse export command arguments.
@@ -14,20 +13,20 @@ import { config } from '../config';
  */
 function parseExportArgs(text: string): { since?: Date; until?: Date; all?: boolean } {
   const args = text.split(/\s+/).slice(1); // Remove /export
-  
+
   if (args.length === 0) {
     // Default: last 90 days
     const since = new Date();
     since.setDate(since.getDate() - config.defaultExportDays);
     return { since };
   }
-  
+
   const firstArg = args[0].toLowerCase();
-  
+
   if (firstArg === 'all') {
     return { all: true };
   }
-  
+
   // Check for "30d" format
   const daysMatch = firstArg.match(/^(\d+)d$/);
   if (daysMatch) {
@@ -36,22 +35,21 @@ function parseExportArgs(text: string): { since?: Date; until?: Date; all?: bool
     since.setDate(since.getDate() - days);
     return { since };
   }
-  
+
   // Check for "since YYYY-MM-DD" format
   if (firstArg === 'since' && args[1]) {
-    const dateStr = args[1];
-    const date = new Date(dateStr);
+    const date = new Date(args[1]);
     if (!isNaN(date.getTime())) {
       return { since: date };
     }
   }
-  
+
   // Try to parse as date directly
   const date = new Date(firstArg);
   if (!isNaN(date.getTime())) {
     return { since: date };
   }
-  
+
   // Invalid format - return default
   const since = new Date();
   since.setDate(since.getDate() - config.defaultExportDays);
@@ -66,44 +64,42 @@ export async function handleExport(ctx: Context): Promise<void> {
   const text = ctx.message?.text || '/export';
 
   if (!userId) {
-    await ctx.reply('❌ No se pudo identificar tu usuario.');
+    await ctx.reply("❌ Couldn't identify your user.");
     return;
   }
 
   const { since, until, all } = parseExportArgs(text);
 
   try {
-    // Get measurements
     const measurements = all
       ? await getMeasurements(userId)
       : await getMeasurements(userId, since, until);
 
     if (measurements.length === 0) {
-      await ctx.reply('📭 No hay mediciones para exportar en el período seleccionado.');
+      await ctx.reply('📭 No measurements to export for the selected period.');
       return;
     }
 
-    // Generate CSV
-    const csv = measurementsToCSV(measurements);
-    const filename = generateCSVFilename(userId, since, until);
+    const fields = await getUserFields(userId);
+    const csv = measurementsToCSV(measurements, fields);
+    const filename = generateCSVFilename(since, until);
 
-    // Send file
     const buffer = Buffer.from(csv, 'utf-8');
     const file = new InputFile(buffer, filename);
 
     let periodText = '';
     if (all) {
-      periodText = 'todas las mediciones';
+      periodText = 'all measurements';
     } else if (since) {
-      periodText = `desde ${since.toLocaleDateString('es-ES')}`;
+      periodText = `since ${since.toLocaleDateString('en-GB')}`;
     }
 
     await ctx.replyWithDocument(file, {
-      caption: `📊 Exportación: ${measurements.length} medición(es) (${periodText})`,
+      caption: `📊 Export: ${measurements.length} measurement(s) (${periodText})`,
     });
   } catch (error) {
     console.error('Error exporting data:', error);
-    await ctx.reply('❌ Error al exportar los datos. Inténtalo de nuevo más tarde.');
+    await ctx.reply('❌ Error exporting your data. Please try again later.');
   }
 }
 
@@ -115,30 +111,38 @@ export async function handleHistory(ctx: Context): Promise<void> {
   const userId = ctx.from?.id;
 
   if (!userId) {
-    await ctx.reply('❌ No se pudo identificar tu usuario.');
+    await ctx.reply("❌ Couldn't identify your user.");
     return;
   }
 
   try {
-    const measurements = await getRecentMeasurements(userId, 5);
+    const [measurements, fields] = await Promise.all([
+      getRecentMeasurements(userId, 5),
+      getUserFields(userId),
+    ]);
 
     if (measurements.length === 0) {
-      await ctx.reply('📭 No tienes mediciones registradas aún.');
+      await ctx.reply("📭 You don't have any measurements yet.");
       return;
     }
 
+    const shown = fields.slice(0, 3);
     const lines = measurements.map((m, i) => {
-      const date = m.ts ? new Date(m.ts).toLocaleDateString('es-ES') : '?';
-      return `${i + 1}. *${date}*: ${m.weight_kg}kg | ${m.bf_pct}% grasa | IMC ${m.bmi}`;
+      const date = m.ts ? new Date(m.ts).toLocaleDateString('en-GB') : '?';
+      const summary = shown
+        .filter((f) => m.data[f.key] !== undefined)
+        .map((f) => `${m.data[f.key]}${f.unit ? ' ' + f.unit : ''} ${f.label.toLowerCase()}`)
+        .join(' | ');
+      return `${i + 1}. *${date}*: ${summary}`;
     });
 
     await ctx.reply(
-      `📊 *Últimas ${measurements.length} mediciones:*\n\n${lines.join('\n')}\n\nUsa /export para obtener todos los datos en CSV.`,
+      `📊 *Last ${measurements.length} measurement(s):*\n\n${lines.join('\n')}\n\nUse /export to get all your data as CSV.`,
       { parse_mode: 'Markdown' }
     );
   } catch (error) {
     console.error('Error fetching history:', error);
-    await ctx.reply('❌ Error al obtener el historial. Inténtalo de nuevo más tarde.');
+    await ctx.reply('❌ Error fetching your history. Please try again later.');
   }
 }
 
@@ -146,13 +150,13 @@ export async function handleHistory(ctx: Context): Promise<void> {
  * Get export help text.
  */
 export function getExportHelp(): string {
-  return `📤 *Comando /export*
+  return `📤 *Command /export*
 
-Exporta tus mediciones a un archivo CSV.
+Exports your measurements as a CSV file.
 
-*Opciones:*
-• \`/export\` - Últimos ${config.defaultExportDays} días
-• \`/export all\` - Todas las mediciones
-• \`/export 30d\` - Últimos 30 días
-• \`/export since 2024-01-01\` - Desde fecha específica`;
+*Options:*
+• \`/export\` - Last ${config.defaultExportDays} days
+• \`/export all\` - All measurements
+• \`/export 30d\` - Last 30 days
+• \`/export since 2024-01-01\` - Since a specific date`;
 }
