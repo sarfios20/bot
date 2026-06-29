@@ -11,6 +11,7 @@ Multi-user by design: anyone can use the bot and each Telegram user only sees th
 - **Optional validation**: each field can have a min/max range; out-of-range values must be sent twice to confirm
 - **CSV export**: `/export`, `/export all`, `/export 30d`, `/export since 2026-01-01`
 - **History**: `/history` shows your last 5 entries
+- **Edit entries**: `/edit` lists your entries (paginated, with a jump-to-month shortcut); tap one to retype its values or delete it
 
 Renaming a field keeps its history. Removing a field keeps past data, which still shows up in exports as an extra column.
 
@@ -21,6 +22,7 @@ Renaming a field keeps its history. Removing a field keeps past data, which stil
 | `/start`, `/help` | Instructions and your current expected format |
 | `/fields` | Configure your fields (add / edit / remove / reset) |
 | `/history` | Last 5 measurements |
+| `/edit` | Browse, edit or delete a past entry |
 | `/export [options]` | Export your data as CSV |
 | `/cancel` | Cancel a pending confirmation or wizard |
 | *message with numbers* | Save a measurement |

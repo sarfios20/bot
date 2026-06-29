@@ -17,13 +17,15 @@ import {
   validateValues,
   valuesMatch,
 } from '../utils/parse';
+import { handleEditText, hasEditSession } from './edit';
 import { handleWizardText, hasWizard } from './fields';
 
 /**
  * Handle incoming text messages, by priority:
  * 1. Active /fields wizard
- * 2. Pending out-of-range confirmation
- * 3. New measurement data
+ * 2. Active /edit session (corrected values for an entry)
+ * 3. Pending out-of-range confirmation
+ * 4. New measurement data
  */
 export async function handleMessage(ctx: Context): Promise<void> {
   const text = ctx.message?.text;
@@ -35,6 +37,11 @@ export async function handleMessage(ctx: Context): Promise<void> {
 
   if (hasWizard(userId)) {
     await handleWizardText(ctx);
+    return;
+  }
+
+  if (hasEditSession(userId)) {
+    await handleEditText(ctx);
     return;
   }
 

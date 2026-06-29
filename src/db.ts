@@ -322,6 +322,98 @@ export async function getRecentMeasurements(
   return result.rows;
 }
 
+// A single page of measurements (newest first), optionally restricted to a
+// [since, until) window. Used by the entry editor's paginated lists.
+export async function listMeasurementsPage(
+  userId: number,
+  opts: { limit: number; offset: number; since?: Date; until?: Date }
+): Promise<MeasurementRow[]> {
+  const params: (number | Date)[] = [userId];
+  let query = 'SELECT * FROM measurements_v2 WHERE user_id = $1';
+  if (opts.since) {
+    params.push(opts.since);
+    query += ` AND ts >= $${params.length}`;
+  }
+  if (opts.until) {
+    params.push(opts.until);
+    query += ` AND ts < $${params.length}`;
+  }
+  query += ' ORDER BY ts DESC';
+  params.push(opts.limit);
+  query += ` LIMIT $${params.length}`;
+  params.push(opts.offset);
+  query += ` OFFSET $${params.length}`;
+
+  const result = await pool.query<MeasurementRow>(query, params);
+  return result.rows;
+}
+
+// How many measurements a user has, optionally within a [since, until) window.
+export async function countMeasurements(
+  userId: number,
+  since?: Date,
+  until?: Date
+): Promise<number> {
+  const params: (number | Date)[] = [userId];
+  let query = 'SELECT count(*)::int AS n FROM measurements_v2 WHERE user_id = $1';
+  if (since) {
+    params.push(since);
+    query += ` AND ts >= $${params.length}`;
+  }
+  if (until) {
+    params.push(until);
+    query += ` AND ts < $${params.length}`;
+  }
+  const result = await pool.query<{ n: number }>(query, params);
+  return result.rows[0].n;
+}
+
+// Months (in UTC) that have at least one measurement, newest first, with counts.
+export async function getMeasurementMonths(
+  userId: number
+): Promise<{ year: number; month: number; count: number }[]> {
+  const result = await pool.query<{ y: number; m: number; n: number }>(
+    `SELECT EXTRACT(YEAR FROM ts AT TIME ZONE 'UTC')::int AS y,
+            EXTRACT(MONTH FROM ts AT TIME ZONE 'UTC')::int AS m,
+            count(*)::int AS n
+     FROM measurements_v2 WHERE user_id = $1
+     GROUP BY y, m ORDER BY y DESC, m DESC`,
+    [userId]
+  );
+  return result.rows.map((r) => ({ year: r.y, month: r.m, count: r.n }));
+}
+
+export async function getMeasurementById(
+  userId: number,
+  id: number
+): Promise<MeasurementRow | null> {
+  const result = await pool.query<MeasurementRow>(
+    'SELECT * FROM measurements_v2 WHERE user_id = $1 AND id = $2',
+    [userId, id]
+  );
+  return result.rows[0] || null;
+}
+
+export async function updateMeasurementData(
+  userId: number,
+  id: number,
+  data: Record<string, number>
+): Promise<boolean> {
+  const result = await pool.query(
+    'UPDATE measurements_v2 SET data = $3 WHERE user_id = $1 AND id = $2',
+    [userId, id, data]
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+export async function deleteMeasurement(userId: number, id: number): Promise<boolean> {
+  const result = await pool.query(
+    'DELETE FROM measurements_v2 WHERE user_id = $1 AND id = $2',
+    [userId, id]
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
 // ---------------------------------------------------------------------------
 // Pending confirmations (out-of-range values waiting for re-entry)
 // ---------------------------------------------------------------------------
